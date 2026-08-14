@@ -6,14 +6,14 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq, Serialize)]
 #[sea_orm(table_name = "Items")]
 pub struct Model {
-    #[sea_orm(column_name = "Id", primary_key)]
+    #[sea_orm(column_name = "Id", primary_key, auto_increment = false)]
     pub id: u32,
     #[sea_orm(column_name = "Name", column_type = "custom(\"LONGTEXT\")")]
     pub name: String,
     #[sea_orm(column_name = "Level")]
     pub level: u32,
     #[sea_orm(column_name = "CanBeHQ")]
-    pub can_be_hq: i8,
+    pub can_be_hq: bool,
     #[sea_orm(column_name = "ItemUICategoryId")]
     pub item_ui_category_id: Option<u32>,
     #[sea_orm(column_name = "ItemSearchCategoryId")]
@@ -21,9 +21,9 @@ pub struct Model {
     #[sea_orm(column_name = "ItemActionId")]
     pub item_action_id: Option<u32>,
     #[sea_orm(column_name = "IsCollectable")]
-    pub is_collectable: i8,
+    pub is_collectable: bool,
     #[sea_orm(column_name = "AlwaysCollectable")]
-    pub always_collectable: i8,
+    pub always_collectable: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -52,8 +52,6 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     ItemUiCategories,
-    #[sea_orm(has_many = "super::item_with_amount::Entity")]
-    ItemWithAmount,
 }
 
 impl Related<super::item_action::Entity> for Entity {
@@ -71,12 +69,6 @@ impl Related<super::item_search_categories::Entity> for Entity {
 impl Related<super::item_ui_categories::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::ItemUiCategories.def()
-    }
-}
-
-impl Related<super::item_with_amount::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ItemWithAmount.def()
     }
 }
 

@@ -15,13 +15,14 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use app_libs::{
-    ffxiv_crafting::{Actions, Attributes, Recipe, Status},
     SimulateOneStepResult,
+    ffxiv_crafting::{Actions, Attributes, Recipe, Status},
 };
 
 use rand::rng;
 use serde_wasm_bindgen::{from_value, to_value};
 use wasm_bindgen::prelude::*;
+pub use wasm_bindgen_rayon::init_thread_pool;
 
 fn err_to_string<T: ToString>(v: T) -> String {
     v.to_string()
@@ -161,7 +162,7 @@ pub fn rand_collectables_simulation(
     ignore_errors: bool,
     collectables_shop_refine: JsValue,
 ) -> Result<JsValue, JsValue> {
-    use app_libs::analyzer::rand_simulations::{stat_collectables, CollectablesShopRefine};
+    use app_libs::analyzer::rand_simulations::{CollectablesShopRefine, stat_collectables};
     let status: Status = from_value(status)?;
     let actions: Vec<Actions> = from_value(actions)?;
     let collectables_shop_refine: CollectablesShopRefine = from_value(collectables_shop_refine)?;

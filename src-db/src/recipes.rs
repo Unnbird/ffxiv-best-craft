@@ -6,7 +6,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq, Serialize)]
 #[sea_orm(table_name = "Recipes")]
 pub struct Model {
-    #[sea_orm(column_name = "Id", primary_key)]
+    #[sea_orm(column_name = "Id", primary_key, auto_increment = false)]
     pub id: u32,
     #[sea_orm(column_name = "Number")]
     pub number: i32,
@@ -15,7 +15,9 @@ pub struct Model {
     #[sea_orm(column_name = "RecipeLevelId")]
     pub recipe_level_id: u32,
     #[sea_orm(column_name = "ItemResultId")]
-    pub item_result_id: Option<u32>,
+    pub item_result_id: u32,
+    #[sea_orm(column_name = "ItemResultAmount")]
+    pub item_result_amount: u8,
     #[sea_orm(column_name = "MaterialQualityFactor")]
     pub material_quality_factor: u8,
     #[sea_orm(column_name = "DifficultyFactor")]
@@ -24,20 +26,54 @@ pub struct Model {
     pub quality_factor: u16,
     #[sea_orm(column_name = "DurabilityFactor")]
     pub durability_factor: u16,
+    #[sea_orm(column_name = "RequiredQuality")]
+    pub required_quality: u32,
     #[sea_orm(column_name = "RequiredCraftsmanship")]
     pub required_craftsmanship: u16,
     #[sea_orm(column_name = "RequiredControl")]
     pub required_control: u16,
     #[sea_orm(column_name = "CanHq")]
-    pub can_hq: i8,
+    pub can_hq: bool,
     #[sea_orm(column_name = "IsExpert")]
-    pub is_expert: i8,
+    pub is_expert: bool,
     #[sea_orm(column_name = "CollectablesMetadataKey")]
-    pub collectables_metadata_key: u16,
+    pub collectables_metadata_key: u32,
     #[sea_orm(column_name = "CollectablesMetadata")]
-    pub collectables_metadata: u32,
+    pub collectables_metadata: Option<u32>,
     #[sea_orm(column_name = "RecipeNotebookList")]
     pub recipe_notebook_list: u32,
+    #[sea_orm(column_name = "Ingredient0")]
+    pub ingredient0: u32,
+    #[sea_orm(column_name = "IngredientAmount0")]
+    pub ingredient_amount0: u8,
+    #[sea_orm(column_name = "Ingredient1")]
+    pub ingredient1: u32,
+    #[sea_orm(column_name = "IngredientAmount1")]
+    pub ingredient_amount1: u8,
+    #[sea_orm(column_name = "Ingredient2")]
+    pub ingredient2: u32,
+    #[sea_orm(column_name = "IngredientAmount2")]
+    pub ingredient_amount2: u8,
+    #[sea_orm(column_name = "Ingredient3")]
+    pub ingredient3: u32,
+    #[sea_orm(column_name = "IngredientAmount3")]
+    pub ingredient_amount3: u8,
+    #[sea_orm(column_name = "Ingredient4")]
+    pub ingredient4: u32,
+    #[sea_orm(column_name = "IngredientAmount4")]
+    pub ingredient_amount4: u8,
+    #[sea_orm(column_name = "Ingredient5")]
+    pub ingredient5: u32,
+    #[sea_orm(column_name = "IngredientAmount5")]
+    pub ingredient_amount5: u8,
+    #[sea_orm(column_name = "Ingredient6")]
+    pub ingredient6: u32,
+    #[sea_orm(column_name = "IngredientAmount6")]
+    pub ingredient_amount6: u8,
+    #[sea_orm(column_name = "Ingredient7")]
+    pub ingredient7: u32,
+    #[sea_orm(column_name = "IngredientAmount7")]
+    pub ingredient_amount7: u8,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -51,13 +87,14 @@ pub enum Relation {
     )]
     CraftTypes,
     #[sea_orm(
-        belongs_to = "super::item_with_amount::Entity",
+        belongs_to = "super::items::Entity",
         from = "Column::ItemResultId",
-        to = "super::item_with_amount::Column::Id",
+        to = "super::items::Column::Id",
+        on_condition = r#"Column::ItemResultId.ne(0)"#,
         on_update = "Restrict",
         on_delete = "Restrict"
     )]
-    ItemWithAmount,
+    ItemResultItem,
     #[sea_orm(
         belongs_to = "super::recipe_level_tables::Entity",
         from = "Column::RecipeLevelId",
@@ -83,9 +120,9 @@ impl Related<super::craft_types::Entity> for Entity {
     }
 }
 
-impl Related<super::item_with_amount::Entity> for Entity {
+impl Related<super::items::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::ItemWithAmount.def()
+        Relation::ItemResultItem.def()
     }
 }
 

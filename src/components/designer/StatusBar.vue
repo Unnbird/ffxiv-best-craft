@@ -1,6 +1,6 @@
 <!-- 
     This file is part of BestCraft.
-    Copyright (C) 2025  Tnze
+    Copyright (C) 2026  Tnze
 
     BestCraft is free software: you can redistribute it and/or modify
     it under the terms of the GNU Affero General Public License as published
@@ -175,7 +175,8 @@ const hqPerc = asyncComputed(() => highQualityProbability(props.status), null);
             <CollectabilityRefineMark
                 v-if="
                     collectableShopRefine != undefined &&
-                    status.recipe.quality > 0
+                    status.recipe.quality > 0 &&
+                    qualityProgressBarWidth > 0
                 "
                 :collectableShopRefine="collectableShopRefine"
                 :max-collectability="status.recipe.quality / 10"
@@ -321,4 +322,11 @@ display-attrs-label = { $label }:
 remaining = Remaining
 collectability-stage = Collectability Stage
 hq-probability = HQ
+</fluent>
+
+<fluent locale="ja-JP">
+display-attrs-label = { $label }：
+remaining = 残り
+collectability-stage = 収集価値ランク
+hq-probability = HQ率
 </fluent>

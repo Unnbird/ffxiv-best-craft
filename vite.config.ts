@@ -72,11 +72,16 @@ export default defineConfig({
         format: 'es',
         plugins: () => [defineTarget(), wasm()],
     },
+    server: {
+        headers: {
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'credentialless',
+        },
+    },
     build: {
         rollupOptions: {
             input: {
                 main: resolve(__dirname, 'index.html'),
-                fco: resolve(__dirname, 'fco.html'),
             },
         },
         // Disable sourcemap for Tauri target

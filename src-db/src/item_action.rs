@@ -6,7 +6,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq, Serialize)]
 #[sea_orm(table_name = "ItemAction")]
 pub struct Model {
-    #[sea_orm(column_name = "Id", primary_key)]
+    #[sea_orm(column_name = "Id", primary_key, auto_increment = false)]
     pub id: u32,
     #[sea_orm(column_name = "Type")]
     pub r#type: u16,
@@ -26,6 +26,8 @@ pub struct Model {
     pub data7: u16,
     #[sea_orm(column_name = "Data8")]
     pub data8: u16,
+    #[sea_orm(column_name = "Data9")]
+    pub data9: u16,
     #[sea_orm(column_name = "DataHQ1")]
     pub data_hq1: u16,
     #[sea_orm(column_name = "DataHQ2")]
@@ -42,6 +44,8 @@ pub struct Model {
     pub data_hq7: u16,
     #[sea_orm(column_name = "DataHQ8")]
     pub data_hq8: u16,
+    #[sea_orm(column_name = "DataHQ9")]
+    pub data_hq9: u16,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

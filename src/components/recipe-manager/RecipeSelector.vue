@@ -1,4 +1,4 @@
-<!-- 
+<!--
     This file is part of BestCraft.
     Copyright (C) 2026  Tnze
 
@@ -17,7 +17,7 @@
 -->
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onActivated, watchEffect } from 'vue';
+import { ref, reactive, watch, onMounted, watchEffect } from 'vue';
 import {
     ElInput,
     ElButton,
@@ -30,9 +30,9 @@ import {
     ElSelect,
     ElOption,
     ElInputNumber,
-    ElMessageBox,
 } from 'element-plus';
-import { EditPen } from '@element-plus/icons-vue';
+import type { TableColumnCtx } from 'element-plus';
+import { EditPen, Star, StarFilled } from '@element-plus/icons-vue';
 import {
     CollectablesShopRefine,
     Item,
@@ -42,16 +42,12 @@ import {
 } from '@/libs/Craft';
 import { useRouter } from 'vue-router';
 import { useFluent } from 'fluent-vue';
-import {
-    CraftType,
-    DataSource,
-    DataSourceType,
-    RecipesSourceResult,
-} from '@/datasource/source';
+import { CraftType, DataSource, DataSourceType } from '@/datasource/source';
 import useSettingsStore from '@/stores/settings';
 import { useMediaQuery } from '@vueuse/core';
 import ConfirmDialog from './ConfirmDialog.vue';
 import * as OpenCC from 'opencc-js';
+import useRecipeFavoritesStore from '@/stores/recipe-favorites';
 
 const t2sConverter = OpenCC.Converter({ from: 'tw', to: 'cn' });
 
@@ -59,6 +55,7 @@ const emit = defineEmits<{
     (e: 'setTitle', title: string): void;
 }>();
 onActivated(() => emit('setTitle', 'select-recipe'));
+
 
 const searchingDelayMs = 200;
 const settingStore = useSettingsStore();
@@ -70,7 +67,6 @@ const pagination = reactive({
     Page: 1,
     PageTotal: 1,
 });
-const infiniteRecipeNext = ref<() => Promise<RecipesSourceResult>>();
 const displayTable = ref<RecipeInfo[]>([]);
 const isRecipeTableLoading = ref(false);
 const compactLayout = useMediaQuery('screen and (max-width: 500px)');
@@ -79,6 +75,8 @@ const filterLevel = ref<number>();
 const craftTypeOptions = ref<CraftType[]>([]);
 const filterRecipeLevel = ref<number>();
 const stellarSteadyHandCount = ref<number>(0);
+
+const recipeFavoritesStore = useRecipeFavoritesStore();
 
 async function craftTypeRemoteMethod() {
     const source = await settingStore.getDataSource();
@@ -90,12 +88,12 @@ let loadRecipeTableResult: Promise<{
     results: RecipeInfo[];
     totalPages: number;
 }> | null = null;
+
 async function updateRecipePage(
     dataSource: DataSource,
     pageNumber: number,
     searching: string,
 ) {
-    // 对于已有缓存的加载会很快，只有较慢的情况才需要显示Loading
     let timer = setTimeout(() => (isRecipeTableLoading.value = true), 200);
     try {
         let promise = dataSource.recipeTable(
@@ -105,14 +103,14 @@ async function updateRecipePage(
             filterCraftType.value,
             filterLevel.value ? filterLevel.value * 10 - 9 : undefined,
             filterLevel.value ? filterLevel.value * 10 : undefined,
+            settingStore.recipeTablePageSize,
         );
         loadRecipeTableResult = promise;
-        let { results, totalPages, next } = await promise;
+        let { results, totalPages } = await promise;
         if (loadRecipeTableResult == promise) {
             displayTable.value = results;
             pagination.PageTotal = totalPages;
             loadRecipeTableResult = null;
-            infiniteRecipeNext.value = next;
         }
     } catch (e: any) {
         ElMessage.error(String(e));
@@ -122,30 +120,6 @@ async function updateRecipePage(
     }
 }
 
-async function infiniteRecipeLoad() {
-    if (infiniteRecipeNext.value == undefined) {
-        return;
-    }
-    let timer = setTimeout(() => (isRecipeTableLoading.value = true), 20);
-    try {
-        const promise = infiniteRecipeNext.value();
-        loadRecipeTableResult = promise;
-        let { results, totalPages, next } = await promise;
-        if (loadRecipeTableResult == promise) {
-            displayTable.value = displayTable.value.concat(results);
-            pagination.PageTotal = totalPages;
-            loadRecipeTableResult = null;
-            infiniteRecipeNext.value = next;
-        }
-    } catch (e: any) {
-        ElMessage.error(String(e));
-    } finally {
-        clearTimeout(timer);
-        isRecipeTableLoading.value = false;
-    }
-}
-
-// 搜索时更新
 let searchTimer: any = null;
 watch(searchText, async searching => {
     const source = await settingStore.getDataSource();
@@ -158,7 +132,7 @@ watch(searchText, async searching => {
             break;
         case DataSourceType.RemoteRealtime:
             searchTimer = setTimeout(() => {
-                pagination.Page = 1; // 触发搜索时应该翻回第一页，否则搜不到东西
+                pagination.Page = 1;
                 updateRecipePage(source, pagination.Page, searching);
                 searchTimer = null;
             }, searchingDelayMs);
@@ -166,7 +140,6 @@ watch(searchText, async searching => {
     }
 });
 
-// 翻页时更新
 watch(
     () => pagination.Page,
     async pageNumber => {
@@ -175,22 +148,18 @@ watch(
     },
 );
 
-// 回车手动更新
 async function triggerSearch() {
     const source = await settingStore.getDataSource();
-    const pageNumber = pagination.Page;
     const searching = searchText.value;
-    pagination.Page = 1; // 触发搜索时应该翻回第一页，否则搜不到东西
-    await updateRecipePage(source, pageNumber, searching);
+    pagination.Page = 1;
+    await updateRecipePage(source, 1, searching);
 }
 
-// 页面载入后更新
 onMounted(async () => {
     triggerSearch();
     craftTypeRemoteMethod();
 });
 
-// 数据源切换时更新
 watch(
     () => [settingStore.dataSource, settingStore.dataSourceLang],
     () => {
@@ -199,7 +168,13 @@ watch(
     },
 );
 
-// 接受跳转参数
+watch(
+    () => settingStore.recipeTablePageSize,
+    () => {
+        triggerSearch();
+    },
+);
+
 watchEffect(() => {
     const recipeId = router.currentRoute.value.query.recipeId;
     if (recipeId !== undefined) {
@@ -213,66 +188,81 @@ const recipeInfo = ref<RecipeInfo>();
 const itemInfo = ref<Item>();
 const collectability = ref<CollectablesShopRefine>();
 
+async function clickRecipeRow(
+    row: RecipeInfo,
+    _column: TableColumnCtx<RecipeInfo> | null,
+    event: PointerEvent,
+) {
+    const target = event.target as HTMLElement;
+    if (target.closest('.favorite-column')) {
+        return;
+    }
+    await selectRecipeRow(row);
+}
+
 async function selectRecipeRow(row: RecipeInfo) {
     try {
         isRecipeTableLoading.value = true;
         const source = await settingStore.getDataSource();
 
-        var [recipeLevel, itemInfoTmp, collectabilityTmp, temporaryActionInfo] =
-            await Promise.all([
-                source.recipeLevelTable(row.rlv),
-                source.itemInfo(row.item_id),
-                (async () => {
-                    if (source.recipeCollectableShopRefine == undefined) {
-                        return undefined;
-                    }
-                    try {
-                        return await source.recipeCollectableShopRefine(row.id);
-                    } catch (e: any) {
-                        console.error(
-                            'Failed to fatch recipe collectability',
-                            e,
-                        );
-                        return undefined; // in case the server doesn't support or any other situation;
-                    }
-                })(),
-                (async () => {
-                    if (source.temporaryActionInfo) {
-                        try {
-                            return await source.temporaryActionInfo(row.id);
-                        } catch (err: any) {
-                            ElMessage({
-                                type: 'warning',
-                                message: $t(
-                                    'failed-to-load-temporary-action-info',
-                                    { err: String(err) },
-                                ),
-                            });
-                        }
-                    }
+        const [
+            recipeLevel,
+            itemInfoTmp,
+            collectabilityTmp,
+            temporaryActionInfo,
+        ] = await Promise.all([
+            source.recipeLevelTable(row.rlv),
+            source.itemInfo(row.item_id),
+            (async () => {
+                if (source.recipeCollectableShopRefine == undefined) {
                     return undefined;
-                })(),
-            ]);
+                }
+                try {
+                    return await source.recipeCollectableShopRefine(row.id);
+                } catch (e: any) {
+                    console.error('Failed to fatch recipe collectability', e);
+                    return undefined;
+                }
+            })(),
+            (async () => {
+                if (source.temporaryActionInfo) {
+                    try {
+                        return await source.temporaryActionInfo(row.id);
+                    } catch (err: any) {
+                        ElMessage({
+                            type: 'warning',
+                            message: $t(
+                                'failed-to-load-temporary-action-info',
+                                { err: String(err) },
+                            ),
+                        });
+                    }
+                }
+                return undefined;
+            })(),
+        ]);
+        recipe.value = await newRecipe(
+            recipeLevel,
+            row.difficulty_factor,
+            row.quality_factor,
+            row.durability_factor,
+        );
+        recipeInfo.value = row;
+        itemInfo.value = itemInfoTmp;
+        collectability.value = collectabilityTmp;
+        confirmDialogVisible.value = true;
+        stellarSteadyHandCount.value =
+            temporaryActionInfo?.action == 46843
+                ? temporaryActionInfo.count
+                : 0;
     } catch (e: any) {
         ElMessage.error(String(e));
-        return;
     } finally {
         isRecipeTableLoading.value = false;
     }
-    recipe.value = await newRecipe(
-        recipeLevel,
-        row.difficulty_factor,
-        row.quality_factor,
-        row.durability_factor,
-    );
-    recipeInfo.value = row;
-    itemInfo.value = itemInfoTmp;
-    collectability.value = collectabilityTmp;
-    confirmDialogVisible.value = true;
-    stellarSteadyHandCount.value =
-        temporaryActionInfo?.action == 46843 ? temporaryActionInfo.count : 0;
 }
 
+// single request
 async function selectRecipeById(recipeId: number) {
     const source = await settingStore.getDataSource();
     if (source.recipeInfo == undefined) {
@@ -281,14 +271,16 @@ async function selectRecipeById(recipeId: number) {
     }
     try {
         isRecipeTableLoading.value = true;
-        var recipeInfo = await source.recipeInfo(recipeId);
-        // isRecipeTableLoading.value = false; // Done by selectRecipeRow()
+        const selectedRecipeInfo = await source.recipeInfo(recipeId);
+        await selectRecipeRow(selectedRecipeInfo);
     } catch (e: any) {
         ElMessage.error($t('select-recipe-by-id-error', { err: String(e) }));
         isRecipeTableLoading.value = false;
-        return;
     }
-    await selectRecipeRow(recipeInfo);
+}
+
+function toggleRecipeFavorite(row: RecipeInfo) {
+    recipeFavoritesStore.toggleRecipe(row.id);
 }
 </script>
 
@@ -319,65 +311,90 @@ async function selectRecipeById(recipeId: number) {
                 </el-button>
             </template>
         </el-input>
-        <el-form :inline="true">
-            <el-form-item :label="$t('craft-type')">
-                <el-select
-                    v-model="filterCraftType"
-                    clearable
-                    :remote-method="craftTypeRemoteMethod"
-                    style="width: 180px"
-                    @change="triggerSearch"
-                >
-                    <el-option
-                        v-for="{ id, name } in craftTypeOptions"
-                        :key="id"
-                        :value="id"
-                        :label="name"
+        <div class="filter-row">
+            <el-form class="select-filters">
+                <el-form-item :label="$t('craft-type')">
+                    <el-select
+                        v-model="filterCraftType"
+                        clearable
+                        :remote-method="craftTypeRemoteMethod"
+                        @change="triggerSearch"
+                    >
+                        <el-option
+                            v-for="{ id, name } in craftTypeOptions"
+                            :key="id"
+                            :value="id"
+                            :label="name"
+                        />
+                    </el-select>
+                </el-form-item>
+                <el-form-item :label="$t('level')">
+                    <el-select
+                        v-model="filterLevel"
+                        @change="triggerSearch"
+                        clearable
+                    >
+                        <el-option
+                            v-for="i in 10"
+                            :key="i"
+                            :value="i"
+                            :label="`${i * 10 - 9} ~ ${i * 10}`"
+                        />
+                    </el-select>
+                </el-form-item>
+                <el-form-item :label="$t('recipe-level')">
+                    <el-input-number
+                        v-model="filterRecipeLevel"
+                        clearable
+                        :min="1"
+                        :max="799"
+                        :step="1"
+                        step-strictly
+                        :controls="false"
+                        @change="triggerSearch"
                     />
-                </el-select>
-            </el-form-item>
-            <el-form-item :label="$t('level')">
-                <el-select
-                    v-model="filterLevel"
-                    style="width: 100px"
-                    @change="triggerSearch"
-                    clearable
-                >
-                    <el-option
-                        v-for="i in 10"
-                        :key="i"
-                        :value="i"
-                        :label="`${i * 10 - 9} ~ ${i * 10}`"
-                    />
-                </el-select>
-            </el-form-item>
-            <el-form-item :label="$t('recipe-level')">
-                <el-input-number
-                    v-model="filterRecipeLevel"
-                    style="width: 100px"
-                    clearable
-                    :min="1"
-                    :max="799"
-                    :step="1"
-                    step-strictly
-                    :controls="false"
-                    @change="triggerSearch"
-                />
-            </el-form-item>
-        </el-form>
+                </el-form-item>
+            </el-form>
+        </div>
         <el-table
             v-tnze-loading="isRecipeTableLoading"
             :element-loading-text="$t('please-wait')"
             highlight-current-row
-            @row-click="selectRecipeRow"
+            @row-click="clickRecipeRow"
             :data="displayTable"
             height="100%"
             style="width: 100%"
-            v-el-table-infinite-scroll="infiniteRecipeLoad"
-            :infinite-scroll-disabled="infiniteRecipeNext == undefined"
-            :infinite-scroll-immediate="false"
-            :infinite-scroll-distance="100"
         >
+            <el-table-column
+                width="56"
+                align="center"
+                class-name="favorite-column"
+            >
+                <template #default="{ row }">
+                    <el-button
+                        rectangle
+                        text
+                        size="small"
+                        style="width: 100%; height: 100%"
+                        :type="
+                            recipeFavoritesStore.hasRecipe(row.id)
+                                ? 'warning'
+                                : 'info'
+                        "
+                        :icon="
+                            recipeFavoritesStore.hasRecipe(row.id)
+                                ? StarFilled
+                                : Star
+                        "
+                        :title="
+                            recipeFavoritesStore.hasRecipe(row.id)
+                                ? $t('unfavorite')
+                                : $t('favorite')
+                        "
+                        @click.stop="toggleRecipeFavorite(row as RecipeInfo)"
+                    />
+                </template>
+            </el-table-column>
             <el-table-column
                 prop="id"
                 label="ID"
@@ -407,6 +424,7 @@ async function selectRecipeById(recipeId: number) {
 <style scoped>
 .container {
     height: 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -418,6 +436,14 @@ async function selectRecipeById(recipeId: number) {
     width: 80%;
 }
 
+.filter-row {
+    display: flex;
+    justify-content: space-between;
+    width: 80%;
+    gap: 5%;
+    max-width: 800px;
+}
+
 .el-table {
     user-select: none;
     --el-fill-color-blank: transparent;
@@ -425,8 +451,25 @@ async function selectRecipeById(recipeId: number) {
 
 .el-pagination {
     justify-content: center;
-    /* margin-bottom: 10px; */
     --el-fill-color-blank: transparent;
+}
+
+.select-filters {
+    flex: 1;
+    display: flex;
+    justify-content: space-evenly;
+    align-items: center;
+    gap: 5%;
+}
+
+.select-filters :deep(.el-form-item) {
+    flex: 1;
+    margin-bottom: 0;
+}
+
+.select-filters :deep(.el-select),
+.select-filters :deep(.el-input-number) {
+    width: 100%;
 }
 </style>
 
@@ -443,11 +486,17 @@ craft-type = 制作类型
 level = 等级
 name = 名称
 can-hq = 存在HQ
+
+favorite = 收藏
+unfavorite = 取消收藏
+clear-all-favorites = 清空收藏
+clear-all-favorites-confirm = 确认要重置所有收藏的配方吗？
 </fluent>
 
 <fluent locale="zh-TW">
 datasource-unsupport-recipe-info = 當前資料來源不支援從外部選擇配方
 select-recipe-by-id-error = 獲取配方資訊失敗：{ $err }，請嘗試切換資料來源
+failed-to-load-temporary-action-info = 獲取任務指令失敗：{ $err }
 
 search = 鍵入以搜尋
 please-wait = 請稍等...
@@ -457,11 +506,17 @@ craft-type = 製作職業
 level = 等級
 name = 名稱
 can-hq = 存在HQ
+
+favorite = 收藏
+unfavorite = 取消收藏
+clear-all-favorites = 清空收藏
+clear-all-favorites-confirm = 確認要重置所有收藏的配方嗎？
 </fluent>
 
 <fluent locale="en-US">
 datasource-unsupport-recipe-info = Current data-source doesn't support choice recipe from external pages
 select-recipe-by-id-error = Error fetching recipe data: { $err }. Please try choosing another DataSource
+failed-to-load-temporary-action-info = Failed to load temporary action info: { $err }
 
 search = Search
 please-wait = Please wait...
@@ -471,4 +526,29 @@ craft-type = Craft Type
 level = Level
 name = Name
 can-hq = Can HQ
+
+favorite = Favorite
+unfavorite = Unfavorite
+clear-all-favorites = Clear Favorites
+clear-all-favorites-confirm = Reset all favorite recipes?
+</fluent>
+
+<fluent locale="ja-JP">
+datasource-unsupport-recipe-info = 現在のデータソースは外部からのレシピ選択をサポートしていません
+select-recipe-by-id-error = レシピ情報の取得に失敗しました：{ $err }。データソースの切り替えをお試しください
+failed-to-load-temporary-action-info = コンテンツアクションの取得に失敗しました：{ $err }
+
+search = 入力して検索
+please-wait = お待ちください...
+
+type = タイプ
+craft-type = 製作タイプ
+level = レベル
+name = アイテム
+can-hq = HQ可
+
+favorite = お気に入り
+unfavorite = お気に入り解除
+clear-all-favorites = お気に入り消去
+clear-all-favorites-confirm = 登録したレシピをすべて消去しますか？
 </fluent>

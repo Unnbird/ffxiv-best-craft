@@ -20,33 +20,36 @@
 )]
 
 use std::{
-    collections::{hash_map::Entry, BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     sync::Arc,
 };
 
 use app_libs::{
+    SimulateOneStepResult, SimulateResult,
     analyzer::{rand_simulations, scope_of_application::Scope},
     ffxiv_crafting::{Actions, Attributes, CastActionError, Recipe, Status},
     solver::{
-        depth_first_search_solver, normal_progress_solver, raphael, reflect_solver, Solver,
-        SolverHash,
+        Solver, SolverHash, depth_first_search_solver, normal_progress_solver, raphael,
+        reflect_solver,
     },
-    SimulateOneStepResult, SimulateResult,
 };
-use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use rand::rng;
-use sea_orm::{entity::*, query::*, Database, DatabaseConnection, FromQueryResult};
+use sea_orm::{Database, DatabaseConnection, FromQueryResult, entity::*, query::*};
 use serde::Serialize;
-use tauri::{path::BaseDirectory, Manager};
+use tauri::{Manager, Theme, path::BaseDirectory, webview::WebviewWindow};
 use tokio::sync::{Mutex, OnceCell};
 
 use app_db::{
-    collectables_shop_refine, craft_types, item_action, item_food, item_food_effect,
-    item_with_amount, items, prelude::*, recipe_level_tables, recipes, wks_mission_recipe,
-    wks_mission_to_do, wks_mission_unit,
+    collectables_shop_refine, craft_types, item_action, item_food, item_food_effect, items,
+    prelude::*, recipe_level_tables, recipes, wks_mission_recipe, wks_mission_to_do,
+    wks_mission_unit,
 };
 
-/// 创建新的Recipe对象，蕴含了模拟一次制作过程所必要的全部配方信息
+const DEFAULT_PAGE_SIZE: u64 = 100;
+// const MIN_PAGE_SIZE: u64 = 10;
+// const MAX_PAGE_SIZE: u64 = 200;
+
 #[tauri::command(async)]
 async fn recipe_level_table(
     rlv: u32,
@@ -144,19 +147,44 @@ async fn recipe_table(
     recipe_level: Option<i32>,
     job_level_min: Option<i32>,
     job_level_max: Option<i32>,
+    page_size: Option<u64>,
     app_state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(Vec<RecipeInfo>, u64), String> {
     let db = app_state.get_db(app_handle).await.map_err(err_to_string)?;
+
+    let wks_ids = WksMissionRecipe::find()
+        .join(
+            JoinType::InnerJoin,
+            wks_mission_recipe::Relation::WksMissionUnit.def(),
+        )
+        .filter(wks_mission_unit::Column::Name.like(&search_name))
+        .all(db)
+        .await
+        .map_err(err_to_string)?
+        .into_iter()
+        .flat_map(|r| {
+            [
+                r.recipe0_id,
+                r.recipe1_id,
+                r.recipe2_id,
+                r.recipe3_id,
+                r.recipe4_id,
+            ]
+        })
+        .flatten();
     let mut query = Recipes::find()
         .join(JoinType::InnerJoin, recipes::Relation::CraftTypes.def())
-        .join(JoinType::InnerJoin, recipes::Relation::ItemWithAmount.def())
+        .join(JoinType::InnerJoin, recipes::Relation::ItemResultItem.def())
         .join(
             JoinType::InnerJoin,
             recipes::Relation::RecipeLevelTables.def(),
         )
-        .join(JoinType::InnerJoin, item_with_amount::Relation::Items.def())
-        .filter(items::Column::Name.like(&search_name));
+        .filter(
+            items::Column::Name
+                .like(&search_name)
+                .or(recipes::Column::Id.is_in(wks_ids)),
+        );
     if let Some(rlv) = recipe_level {
         query = query.filter(recipes::Column::RecipeLevelId.eq(rlv))
     }
@@ -174,7 +202,7 @@ async fn recipe_table(
         .column_as(recipes::Column::RecipeLevelId, "rlv")
         .column_as(items::Column::Id, "item_id")
         .column_as(items::Column::Name, "item_name")
-        .column_as(item_with_amount::Column::Amount, "item_amount")
+        .column_as(recipes::Column::ItemResultAmount, "item_amount")
         .column_as(craft_types::Column::Name, "job")
         .column_as(recipes::Column::DifficultyFactor, "difficulty_factor")
         .column_as(recipes::Column::QualityFactor, "quality_factor")
@@ -192,10 +220,53 @@ async fn recipe_table(
         .column_as(recipes::Column::IsExpert, "is_expert")
         .column_as(recipes::Column::RecipeNotebookList, "recipe_notebook_list")
         .into_model::<RecipeInfo>()
-        .paginate(db, 200);
+        .paginate(db, page_size.unwrap_or(DEFAULT_PAGE_SIZE));
     let p = paginate.num_pages().await.map_err(err_to_string)?;
     let data = paginate.fetch_page(page_id).await.map_err(err_to_string)?;
     Ok((data, p))
+}
+
+#[tauri::command(async)]
+async fn search_recipe_by_ids(
+    recipe_ids: Vec<i32>,
+    app_state: tauri::State<'_, AppState>,
+    app_handle: tauri::AppHandle,
+) -> Result<Vec<RecipeInfo>, String> {
+    let db = app_state.get_db(app_handle).await.map_err(err_to_string)?;
+    Recipes::find()
+        .join(JoinType::InnerJoin, recipes::Relation::CraftTypes.def())
+        .join(JoinType::InnerJoin, recipes::Relation::ItemResultItem.def())
+        .join(
+            JoinType::InnerJoin,
+            recipes::Relation::RecipeLevelTables.def(),
+        )
+        .filter(recipes::Column::Id.is_in(recipe_ids))
+        .select_only()
+        .column_as(recipes::Column::Id, "id")
+        .column_as(recipes::Column::RecipeLevelId, "rlv")
+        .column_as(items::Column::Id, "item_id")
+        .column_as(items::Column::Name, "item_name")
+        .column_as(recipes::Column::ItemResultAmount, "item_amount")
+        .column_as(craft_types::Column::Name, "job")
+        .column_as(recipes::Column::DifficultyFactor, "difficulty_factor")
+        .column_as(recipes::Column::QualityFactor, "quality_factor")
+        .column_as(recipes::Column::DurabilityFactor, "durability_factor")
+        .column_as(
+            recipes::Column::MaterialQualityFactor,
+            "material_quality_factor",
+        )
+        .column_as(
+            recipes::Column::RequiredCraftsmanship,
+            "required_craftsmanship",
+        )
+        .column_as(recipes::Column::RequiredControl, "required_control")
+        .column_as(recipes::Column::CanHq, "can_hq")
+        .column_as(recipes::Column::IsExpert, "is_expert")
+        .column_as(recipes::Column::RecipeNotebookList, "recipe_notebook_list")
+        .into_model::<RecipeInfo>()
+        .all(db)
+        .await
+        .map_err(err_to_string)
 }
 
 #[tauri::command(async)]
@@ -219,21 +290,26 @@ async fn recipes_ingredientions(
     recipe_id: i32,
     app_state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
-) -> Result<Vec<(u32, i32)>, String> {
+) -> Result<Vec<(u32, u8)>, String> {
     let db = app_state.get_db(app_handle).await?;
-    let mut needs = BTreeMap::new();
-    let ing = ItemWithAmount::find()
-        .filter(item_with_amount::Column::RecipeId.eq(recipe_id))
-        .all(db)
+    let recipe = Recipes::find_by_id(recipe_id as u32)
+        .one(db)
         .await
-        .map_err(err_to_string)?;
-    for v in &ing {
-        needs
-            .entry(v.ingredient_id)
-            .and_modify(|e| *e += v.amount)
-            .or_insert(v.amount);
-    }
-    Ok(needs.into_iter().collect())
+        .map_err(err_to_string)?
+        .ok_or("Recipe not found".to_string())?;
+    Ok([
+        (recipe.ingredient0, recipe.ingredient_amount0),
+        (recipe.ingredient1, recipe.ingredient_amount1),
+        (recipe.ingredient2, recipe.ingredient_amount2),
+        (recipe.ingredient3, recipe.ingredient_amount3),
+        (recipe.ingredient4, recipe.ingredient_amount4),
+        (recipe.ingredient5, recipe.ingredient_amount5),
+        (recipe.ingredient6, recipe.ingredient_amount6),
+        (recipe.ingredient7, recipe.ingredient_amount7),
+    ]
+    .into_iter()
+    .filter(|(id, _)| *id != 0)
+    .collect())
 }
 
 #[tauri::command(async)]
@@ -495,7 +571,7 @@ async fn create_solver(
                 return match o.get().try_lock() {
                     Ok(_) => Err("solver-already-exist".into()),
                     Err(_) => Err("solver-is-creating".into()),
-                }
+                };
             }
         }
     };
@@ -510,7 +586,6 @@ async fn create_solver(
     Ok(())
 }
 
-/// 调用求解器
 #[tauri::command(async)]
 async fn read_solver(
     status: Status,
@@ -579,7 +654,6 @@ fn raphael_solve(
     )
 }
 
-/// 释放求解器
 #[tauri::command(async)]
 async fn destroy_solver(
     status: Status,
@@ -605,20 +679,21 @@ async fn destroy_solver(
 /// which means the front-end should make its background transparent to show the window effect below.
 #[tauri::command]
 fn set_theme(app_handle: tauri::AppHandle, is_dark: Option<bool>) -> bool {
-    #[allow(unused)]
     let window = app_handle.get_webview_window("main").unwrap();
-    #[cfg(target_os = "macos")]
-    {
-        use window_vibrancy::NSVisualEffectMaterial::HudWindow;
-        window_vibrancy::apply_vibrancy(&window, HudWindow, None, None).is_ok()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        window_vibrancy::apply_mica(&window, is_dark).is_ok()
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    {
-        false // Linux doesn't support vibrancy window
+    let _ = window.set_theme(is_dark.map(|x| if x { Theme::Dark } else { Theme::Light }));
+    set_transparent(&window, is_dark)
+}
+
+fn set_transparent(window: &WebviewWindow, is_dark: Option<bool>) -> bool {
+    cfg_select! {
+        target_os = "macos" => {
+            use window_vibrancy::NSVisualEffectMaterial::HudWindow;
+            window_vibrancy::apply_vibrancy(&window, HudWindow, None, None).is_ok()
+        },
+        target_os = "windows" => {
+            window_vibrancy::apply_mica(&window, is_dark).is_ok()
+        },
+        _ => false
     }
 }
 
@@ -665,6 +740,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             recipe_level_table,
             recipe_level_table_by_job_level,
+            search_recipe_by_ids,
             new_status,
             simulate,
             simulate_one_step,
@@ -701,19 +777,7 @@ fn main() {
                 format!("{} v{}", window.title()?, packaeg_info.version.to_string()).as_str(),
             )?;
 
-            #[cfg(target_os = "macos")]
-            {
-                use window_vibrancy::NSVisualEffectMaterial;
-                let _ = window_vibrancy::apply_vibrancy(
-                    &window,
-                    NSVisualEffectMaterial::HudWindow,
-                    None,
-                    None,
-                );
-            }
-
-            #[cfg(target_os = "windows")]
-            let _ = window_vibrancy::apply_mica(&window, None);
+            set_transparent(&window, None);
 
             Ok(())
         })

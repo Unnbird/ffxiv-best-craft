@@ -1,5 +1,5 @@
 // This file is part of BestCraft.
-// Copyright (C) 2025 Tnze
+// Copyright (C) 2026 Tnze
 //
 // BestCraft is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published
@@ -32,10 +32,12 @@ export interface DataSource {
         craftTypeId?: number,
         jobLevelMin?: number,
         jobLevelMax?: number,
+        pageSize?: number,
     ): Promise<RecipesSourceResult>;
     recipesIngredients(recipeId: number): Promise<ItemWithAmount[]>;
     recipeLevelTable(rlv: number): Promise<RecipeLevel>;
     recipeLevelTablebyJobLevel?(job_level: number): Promise<RecipeLevel | null>;
+    recipeInfoList?(recipeIds: number[]): Promise<RecipeInfo[]>;
     recipeCollectableShopRefine?(
         recipeId: number,
     ): Promise<CollectablesShopRefine>;
@@ -67,7 +69,6 @@ export interface TemporaryActionInfo {
 export interface DataSourceResult<T> {
     results: T[];
     totalPages: number;
-    next?(): Promise<DataSourceResult<T>>;
 }
 
 export type RecipesSourceResult = DataSourceResult<RecipeInfo>;

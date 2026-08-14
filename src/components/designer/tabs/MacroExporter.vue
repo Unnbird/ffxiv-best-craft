@@ -29,14 +29,20 @@ import {
     ElForm,
     ElFormItem,
     ElSegmented,
+    ElButton,
+    ElButtonGroup,
 } from 'element-plus';
-import { Actions, calcWaitTime } from '@/libs/Craft';
+import { CopyDocument } from '@element-plus/icons-vue';
+import { Actions, calcWaitTime, Item } from '@/libs/Craft';
 import { useFluent } from 'fluent-vue';
 import { isTauri, isWebsite } from '@/libs/Consts';
 import useStore from '@/stores/designer';
+import { compress as cacCompress } from 'xiv-cac-utils';
+import { openUrl } from '@/libs/Utils';
 
 const props = defineProps<{
     actions: Actions[];
+    item: Item;
 }>();
 const { $t } = useFluent();
 const store = useStore();
@@ -120,7 +126,7 @@ const chunkedActions = computed(() => {
             }
             if (action == Actions.StellarSteadyHand) {
                 lines.push(
-                    `/ac ${$t('duty-action')}2 <wait.${calcWaitTime(action) + genOptions.waitTimeInc}>`,
+                    `/ac ${$t('duty-action2')} <wait.${calcWaitTime(action) + genOptions.waitTimeInc}>`,
                 );
             } else {
                 let actionName = $t(action.replaceAll('_', '-'));
@@ -141,6 +147,21 @@ const chunkedActions = computed(() => {
     }
     return macros;
 });
+
+const cac = computed(() =>
+    cacCompress({
+        type: 'signature',
+        actions: props.actions,
+    }),
+);
+
+const openInCacUrl = computed(
+    () => 'https://cac.nbb.fan/?s=' + encodeURIComponent(cac.value),
+);
+const openInHqHelperUrl = computed(
+    () =>
+        `https://hqhelper.nbb.fan/#/macromanage?import=${encodeURIComponent(cac.value)}&item=${props.item.id}&name=${encodeURIComponent(props.item.name)}`,
+);
 
 async function copyChunk(i: number, macro: string[]) {
     const macroText = macro.join('\r\n').replaceAll(/\u2068|\u2069/g, '');
@@ -230,6 +251,42 @@ async function copy(macroText: string, macroInfo: string) {
             </el-card>
         </el-space>
         <el-divider id="divider" content-position="left">
+            {{ $t('export-cac') }}
+        </el-divider>
+        <el-card
+            v-if="actions.length > 0"
+            :class="genOptions.oneclickCopy ? 'box-card-oneclick' : 'box-card'"
+            shadow="hover"
+            style="width: 300px"
+            @click="
+                genOptions.oneclickCopy
+                    ? copy(cac, $t('copied-cac'))
+                    : undefined
+            "
+        >
+            <code class="box-body">{{ cac }}</code>
+        </el-card>
+        <el-space v-if="actions.length > 0" style="margin-top: 12px">
+            <el-button-group>
+                <el-button @click="openUrl(openInCacUrl)">
+                    {{ $t('open-in-cac-tool') }}
+                </el-button>
+                <el-button
+                    :icon="CopyDocument"
+                    @click="copy(openInCacUrl, $t('copied-link'))"
+                />
+            </el-button-group>
+            <el-button-group>
+                <el-button @click="openUrl(openInHqHelperUrl)">
+                    {{ $t('open-in-hqhelper') }}
+                </el-button>
+                <el-button
+                    :icon="CopyDocument"
+                    @click="copy(openInHqHelperUrl, $t('copied-link'))"
+                />
+            </el-button-group>
+        </el-space>
+        <el-divider id="divider" content-position="left">
             {{ $t('export-json') }}
         </el-divider>
         <el-card
@@ -299,11 +356,17 @@ wait-time-inc = 增加等待时间
 
 export-json = 导出 JSON
 copied-json = 已复制 JSON 表达式 到系统剪切板
+export-cac = 导出 CAC 工序码
+copied-cac = 已复制 CAC 工序码到系统剪切板
 copied-marco = 已复制 宏#{ $id } 到系统剪切板
+copied-link = 已复制超链接到系统剪切板
 marco-finished = 宏#{ $id } 已完成！
 copy-failed = 复制失败：{ $err }
 
-duty-action = 任务指令
+open-in-cac-tool = 在 CAC Tool 网站打开
+open-in-hqhelper = 在 HQ Helper 网站打开
+
+duty-action2 = 任务指令2
 </fluent>
 
 <fluent locale="zh-TW">
@@ -328,9 +391,17 @@ wait-time-inc = 增加等待時間
 
 export-json = 匯出 JSON
 copied-json = 已複製 JSON 表示式 到系統剪下板
+export-cac = 匯出 CAC 工序碼
+copied-cac = 已複製 CAC 工序碼到系統剪下板
 copied-marco = 已複製 巨集#{ $id } 到系統剪下板
+copied-link = 已複製超連結至系統剪貼簿
 marco-finished = 巨集#{ $id } 已完成！
 copy-failed = 複製失敗：{ $err }
+
+open-in-cac-tool = 在 CAC Tool 網站打開
+open-in-hqhelper = 在 HQ Helper 網站打開
+
+duty-action2 = 任務指令2
 </fluent>
 
 <fluent locale="en-US">
@@ -354,8 +425,51 @@ disable-section = Disable
 wait-time-inc = Increase waiting time
 
 export-json = Export as JSON
-copied-json = Copied JSON expression to system clipboard!
-copied-marco = Copied M#{ $id } to system clipboard!
+copied-json = The JSON expression has been copied to system clipboard!
+export-cac = Export as CAC
+copied-cac = The CAC has been copied to system clipboard!
+copied-marco = The M#{ $id } has been copied to system clipboard!
+copied-link = The hyperlink has been copied to the system clipboard!
 marco-finished = M#{ $id } is finished!
 copy-failed = Copy failed: { $err }
+
+open-in-cac-tool = Open in CAC Tool Website
+open-in-hqhelper = Open in HQ Helper Website
+
+duty-action2 = Duty Action II
+</fluent>
+
+<fluent locale="ja-JP">
+has-notify = 完了通知
+has-notify-auto = 自動
+has-notify-true = 常に通知
+has-notify-false = 通知しない
+
+has-lock = マクロロック
+oneclick-copy = ワンクリックコピー
+
+notify-sound = 通知音
+random-sound = ランダム通知音
+no-sound = 通知音なし
+
+section-method = 長いマクロの分割方法
+avg-section = 均等
+greedy-section = 貪欲
+disable-section = 無効
+
+wait-time-inc = 待機時間を増やす
+
+export-json = JSONとしてエクスポート
+copied-json = JSON式をクリップボードにコピーしました
+export-cac = CACとしてエクスポート
+copied-cac = CACをクリップボードにコピーしました
+copied-marco = マクロ#{ $id } をクリップボードにコピーしました
+copied-link = ハイパーリンクをクリップボードにコピーしました
+marco-finished = マクロ#{ $id } が完了しました！
+copy-failed = コピー失敗：{ $err }
+
+open-in-cac-tool = CAC Toolで開く
+open-in-hqhelper = HQ Helperで開く
+
+duty-action2 = コンテンツアクション2
 </fluent>

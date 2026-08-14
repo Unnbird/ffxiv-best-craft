@@ -1,5 +1,5 @@
 // This file is part of BestCraft.
-// Copyright (C) 2025 Tnze
+// Copyright (C) 2026 Tnze
 //
 // BestCraft is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published
@@ -15,23 +15,25 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    env,
+    collections::{BTreeMap, HashMap}, env, u64::MAX,
 };
 
 use salvo::cors;
 use salvo::cors::Cors;
 use salvo::hyper::Method;
 use salvo::prelude::*;
-use sea_orm::{entity::*, query::*, Database, DatabaseConnection, FromQueryResult};
+use sea_orm::{Database, DatabaseConnection, FromQueryResult, entity::*, query::*};
 use serde::{Deserialize, Serialize};
 
 use app_db::{
-    craft_types, item_action, item_food, item_food_effect, item_with_amount, items, prelude::*,
-    recipe_level_tables, recipes, wks_mission_recipe, wks_mission_to_do, wks_mission_unit,
+    craft_types, item_action, item_food, item_food_effect, items, prelude::*, recipe_level_tables,
+    recipes, wks_mission_recipe, wks_mission_to_do, wks_mission_unit,
 };
 
 type Result<T> = std::result::Result<T, StatusError>;
+
+const DEFAULT_PAGE_SIZE: u64 = 100;
+const MAX_PAGE_SIZE: u64 = 200;
 
 #[derive(Deserialize, Debug)]
 struct ServerConfig {
@@ -58,7 +60,6 @@ async fn main() {
 
     // get env vars
     dotenvy::dotenv().unwrap();
-    let db_url = env::var("DATABASE_URL").expect("DATABASE_URL is not set in .env file");
     let host = env::var("HOST").expect("HOST is not set in .env file");
     let port = env::var("PORT").expect("PORT is not set in .env file");
     let server_url = format!("{host}:{port}");
@@ -66,8 +67,7 @@ async fn main() {
     // create post table if not exists
     let mut connections = HashMap::new();
     for (lang, lang_cfg) in config.lang.into_iter() {
-        let url = format!("{db_url}/{}", lang_cfg.database);
-        let conn = Database::connect(&url).await.unwrap();
+        let conn = Database::connect(&lang_cfg.database).await.unwrap();
         connections.insert(lang, conn);
     }
     let state = AppState { connections };
@@ -113,7 +113,7 @@ struct RecipeInfo {
     rlv: u32,
     item_id: u32,
     item_name: String,
-    item_amount: i32,
+    item_amount: u8,
     job: String,
 
     difficulty_factor: u16,
@@ -204,17 +204,47 @@ async fn recipe_table(req: &mut Request, depot: &mut Depot, res: &mut Response) 
     let search_name = req
         .query::<String>("search_name")
         .ok_or_else(|| StatusError::bad_request().detail("Need 'search_name'"))?;
+    let page_size = req
+        .query::<u64>("page_size")
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .min(MAX_PAGE_SIZE);
+
+    let wks_ids = WksMissionRecipe::find()
+        .join(
+            JoinType::InnerJoin,
+            wks_mission_recipe::Relation::WksMissionUnit.def(),
+        )
+        .filter(wks_mission_unit::Column::Name.like(&search_name))
+        .all(conn)
+        .await
+        .map_err(|err| {
+            println!("Failed to search mission recipes: {err}");
+            StatusError::internal_server_error().detail("Failed to search mission recipes")
+        })?
+        .into_iter()
+        .flat_map(|r| {
+            [
+                r.recipe0_id,
+                r.recipe1_id,
+                r.recipe2_id,
+                r.recipe3_id,
+                r.recipe4_id,
+            ]
+        })
+        .flatten();
 
     let mut query = Recipes::find()
         .join(JoinType::InnerJoin, recipes::Relation::CraftTypes.def())
-        .join(JoinType::InnerJoin, recipes::Relation::ItemWithAmount.def())
+        .join(JoinType::InnerJoin, recipes::Relation::ItemResultItem.def())
         .join(
             JoinType::InnerJoin,
             recipes::Relation::RecipeLevelTables.def(),
         )
-        .join(JoinType::InnerJoin, item_with_amount::Relation::Items.def())
-        .select_only()
-        .filter(items::Column::Name.like(&search_name));
+        .filter(
+            items::Column::Name
+                .like(&search_name)
+                .or(recipes::Column::Id.is_in(wks_ids)),
+        );
     if let Some(rlv) = req.query::<u32>("rlv") {
         query = query.filter(recipes::Column::RecipeLevelId.eq(rlv))
     }
@@ -228,11 +258,12 @@ async fn recipe_table(req: &mut Request, depot: &mut Depot, res: &mut Response) 
         query = query.filter(recipe_level_tables::Column::ClassJobLevel.lte(job_level_max))
     }
     let query = query
+        .select_only()
         .column_as(recipes::Column::Id, "id")
         .column_as(recipes::Column::RecipeLevelId, "rlv")
         .column_as(items::Column::Id, "item_id")
         .column_as(items::Column::Name, "item_name")
-        .column_as(item_with_amount::Column::Amount, "item_amount")
+        .column_as(recipes::Column::ItemResultAmount, "item_amount")
         .column_as(craft_types::Column::Name, "job")
         .column_as(recipes::Column::DifficultyFactor, "difficulty_factor")
         .column_as(recipes::Column::QualityFactor, "quality_factor")
@@ -250,7 +281,7 @@ async fn recipe_table(req: &mut Request, depot: &mut Depot, res: &mut Response) 
         .column_as(recipes::Column::IsExpert, "is_expert")
         .column_as(recipes::Column::RecipeNotebookList, "recipe_notebook_list")
         .order_by(recipes::Column::Id, Order::Asc);
-    let paginate = query.into_model::<RecipeInfo>().paginate(conn, 200);
+    let paginate = query.into_model::<RecipeInfo>().paginate(conn, page_size);
 
     let p = paginate.num_pages().await.map_err(|err| {
         println!("Failed to get total page numbers: {err}");
@@ -315,23 +346,36 @@ async fn recipes_ingredientions(
         .query::<u32>("recipe_id")
         .ok_or_else(|| StatusError::bad_request())?;
 
-    let mut needs = BTreeMap::new();
-    let ing = ItemWithAmount::find()
-        .filter(item_with_amount::Column::RecipeId.eq(recipe_id))
-        .all(conn)
+    let recipe = Recipes::find_by_id(recipe_id)
+        .one(conn)
         .await
-        .map_err(|_| StatusError::internal_server_error())?;
-    for v in &ing {
-        needs
-            .entry(v.ingredient_id)
-            .and_modify(|e| *e += v.amount)
-            .or_insert(v.amount);
+        .map_err(|_| StatusError::internal_server_error())?
+        .ok_or_else(|| StatusError::bad_request().detail("Recipe not found"))?;
+    let ingredients = [
+        (recipe.ingredient0, recipe.ingredient_amount0),
+        (recipe.ingredient1, recipe.ingredient_amount1),
+        (recipe.ingredient2, recipe.ingredient_amount2),
+        (recipe.ingredient3, recipe.ingredient_amount3),
+        (recipe.ingredient4, recipe.ingredient_amount4),
+        (recipe.ingredient5, recipe.ingredient_amount5),
+        (recipe.ingredient6, recipe.ingredient_amount6),
+        (recipe.ingredient7, recipe.ingredient_amount7),
+    ];
+    let mut needs = BTreeMap::new();
+    for (id, amount) in ingredients {
+        if id != 0 {
+            needs
+                .entry(id)
+                .and_modify(|e| *e += amount)
+                .or_insert(amount);
+        }
     }
     let result: Vec<_> = needs.into_iter().collect();
     res.render(Json(result));
     Ok(())
 }
 
+// support both single recipe_id and comma-separated recipe_ids
 #[handler]
 async fn recipe_info(req: &mut Request, depot: &mut Depot, res: &mut Response) -> Result<()> {
     let state = depot
@@ -342,23 +386,38 @@ async fn recipe_info(req: &mut Request, depot: &mut Depot, res: &mut Response) -
         .connections
         .get(lang)
         .ok_or_else(|| StatusError::bad_request())?;
-    let recipe_id = req
-        .query::<u32>("recipe_id")
-        .ok_or_else(|| StatusError::bad_request().detail("Need 'recipe_id'"))?;
-    let result = Recipes::find_by_id(recipe_id)
+
+    let recipe_ids: Vec<u32> = if let Some(recipe_ids_str) = req.query::<String>("recipe_ids") {
+        recipe_ids_str
+            .split(',')
+            .filter_map(|s| s.trim().parse::<u32>().ok())
+            .collect()
+    } else if let Some(recipe_id) = req.query::<u32>("recipe_id") {
+        vec![recipe_id]
+    } else {
+        return Err(StatusError::bad_request().detail("Need 'recipe_id' or 'recipe_ids'"));
+    };
+
+    if recipe_ids.is_empty() {
+        res.render(Json(Vec::<RecipeInfo>::new()));
+        return Ok(());
+    }
+
+    // query for both single and multiple IDs
+    let results = Recipes::find()
+        .filter(recipes::Column::Id.is_in(recipe_ids.clone()))
         .join(JoinType::InnerJoin, recipes::Relation::CraftTypes.def())
-        .join(JoinType::InnerJoin, recipes::Relation::ItemWithAmount.def())
+        .join(JoinType::InnerJoin, recipes::Relation::ItemResultItem.def())
         .join(
             JoinType::InnerJoin,
             recipes::Relation::RecipeLevelTables.def(),
         )
-        .join(JoinType::InnerJoin, item_with_amount::Relation::Items.def())
         .select_only()
         .column_as(recipes::Column::Id, "id")
         .column_as(recipes::Column::RecipeLevelId, "rlv")
         .column_as(items::Column::Id, "item_id")
         .column_as(items::Column::Name, "item_name")
-        .column_as(item_with_amount::Column::Amount, "item_amount")
+        .column_as(recipes::Column::ItemResultAmount, "item_amount")
         .column_as(craft_types::Column::Name, "job")
         .column_as(recipes::Column::DifficultyFactor, "difficulty_factor")
         .column_as(recipes::Column::QualityFactor, "quality_factor")
@@ -373,16 +432,26 @@ async fn recipe_info(req: &mut Request, depot: &mut Depot, res: &mut Response) -
         )
         .column_as(recipes::Column::RequiredControl, "required_control")
         .column_as(recipes::Column::CanHq, "can_hq")
+        .column_as(recipes::Column::IsExpert, "is_expert")
         .column_as(recipes::Column::RecipeNotebookList, "recipe_notebook_list")
         .into_model::<RecipeInfo>()
-        .one(conn)
+        .all(conn)
         .await
         .map_err(|e| {
             println!("recipe_info error: {e:?}");
             StatusError::internal_server_error()
-        })?
-        .ok_or_else(|| StatusError::bad_request().detail("Recipe not found"))?;
-    res.render(Json(result));
+        })?;
+
+    // Return single object if only one ID was requested via recipe_id parameter
+    if recipe_ids.len() == 1 && req.query::<u32>("recipe_id").is_some() {
+        let result = results
+            .into_iter()
+            .next()
+            .ok_or_else(|| StatusError::bad_request().detail("Recipe not found"))?;
+        res.render(Json(result));
+    } else {
+        res.render(Json(results));
+    }
     Ok(())
 }
 
