@@ -51,12 +51,6 @@ import useRecipeFavoritesStore from '@/stores/recipe-favorites';
 
 const t2sConverter = OpenCC.Converter({ from: 'tw', to: 'cn' });
 
-const emit = defineEmits<{
-    (e: 'setTitle', title: string): void;
-}>();
-onActivated(() => emit('setTitle', 'select-recipe'));
-
-
 const searchingDelayMs = 200;
 const settingStore = useSettingsStore();
 const router = useRouter();
